@@ -1,15 +1,17 @@
-"""Privacy-safe file-only observability helpers for Privy.
+"""Privacy-safe logging helpers for Privy.
 
-Application logs are written to a rotating file only. Raw spreadsheet
-contents, masking mappings, user prompts, provider secrets, authentication
-credentials, and tool result bodies are intentionally excluded from log
-fields even if a caller accidentally supplies a sensitive field name.
+Local application logs use a rotating file; deployments can send them to
+stdout for collection by the hosting platform. Raw spreadsheet contents,
+masking mappings, user prompts, provider secrets, authentication credentials,
+and tool result bodies are intentionally excluded from log fields even if a
+caller accidentally supplies a sensitive field name.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import sys
 from contextvars import ContextVar, Token
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -68,9 +70,13 @@ class _RequestIdFilter(logging.Filter):
 
 
 def configure_file_logging() -> Path:
-    """Configure the application logger to write only to a rotating file."""
-    path = _log_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Configure the application logger for local files or deployment stdout."""
+    stdout_logging = os.environ.get("PRIVY_LOG_STDOUT", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    path = Path("<stdout>") if stdout_logging else _log_path()
+    if not stdout_logging:
+        path.parent.mkdir(parents=True, exist_ok=True)
 
     app_logger = logging.getLogger("app")
     app_logger.setLevel(logging.INFO)
@@ -85,12 +91,15 @@ def configure_file_logging() -> Path:
     if existing is not None:
         return path
 
-    handler = RotatingFileHandler(
-        path,
-        maxBytes=int(os.environ.get("PRIVY_LOG_MAX_BYTES", str(10 * 1024 * 1024))),
-        backupCount=int(os.environ.get("PRIVY_LOG_BACKUP_COUNT", "5")),
-        encoding="utf-8",
-    )
+    if stdout_logging:
+        handler = logging.StreamHandler(sys.stdout)
+    else:
+        handler = RotatingFileHandler(
+            path,
+            maxBytes=int(os.environ.get("PRIVY_LOG_MAX_BYTES", str(10 * 1024 * 1024))),
+            backupCount=int(os.environ.get("PRIVY_LOG_BACKUP_COUNT", "5")),
+            encoding="utf-8",
+        )
     setattr(handler, _LOG_HANDLER_MARKER, True)
     handler.setLevel(logging.INFO)
     handler.addFilter(_RequestIdFilter())

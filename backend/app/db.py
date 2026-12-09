@@ -26,6 +26,8 @@ if DATABASE_URL.startswith("sqlite"):
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
+    pool_size=2,
+    max_overflow=0,
     future=True,
     connect_args=connect_args,
 )

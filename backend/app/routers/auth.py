@@ -15,14 +15,17 @@ from ..schemas import (
     RegisterIn,
     GuestSessionOut,
 )
+from ..deployment_settings import (
+    guest_access_enabled,
+    public_registration_enabled,
+    refresh_cookie_secure,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 _password_hasher = PasswordHasher()
 REFRESH_COOKIE_NAME = os.getenv("PRIVY_REFRESH_COOKIE_NAME", "privy_refresh")
-REFRESH_COOKIE_SECURE = os.getenv(
-    "PRIVY_REFRESH_COOKIE_SECURE", "false"
-).strip().lower() in {"1", "true", "yes"}
+REFRESH_COOKIE_SECURE = refresh_cookie_secure()
 REFRESH_COOKIE_SAMESITE = os.getenv(
     "PRIVY_REFRESH_COOKIE_SAMESITE", "lax"
 ).strip().lower()
@@ -80,6 +83,8 @@ def _issue_login(response: Response, user: dict, request: Request) -> AuthRespon
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(body: RegisterIn, request: Request, response: Response):
+    if not public_registration_enabled():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is disabled.")
     try:
         password_hash = _password_hasher.hash(body.password)
         user = store.create_local_user(
@@ -179,6 +184,8 @@ def models(_user: dict = Depends(get_current_app_user)):
 
 @router.post("/guest", response_model=GuestSessionOut)
 def create_guest():
+    if not guest_access_enabled():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Guest access is disabled.")
     session_id, user, expires_at = store.create_guest_session()
     return {
         "session_id": session_id,

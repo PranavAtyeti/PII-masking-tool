@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -15,6 +16,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -38,10 +40,12 @@ def _csv_env(name: str, default: str) -> list[str]:
     return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
 
-ALLOWED_ORIGINS = _csv_env("ALLOWED_ORIGINS", "http://localhost:5173")
+ALLOWED_ORIGINS = _csv_env(
+    "ALLOWED_ORIGINS", "" if IS_PRODUCTION else "http://localhost:5173"
+)
 ALLOWED_HOSTS = _csv_env(
     "ALLOWED_HOSTS",
-    "*" if not IS_PRODUCTION else "",
+    "*" if not IS_PRODUCTION else ("*.run.app" if os.getenv("K_SERVICE") else ""),
 )
 
 if "*" in ALLOWED_ORIGINS:
@@ -49,13 +53,10 @@ if "*" in ALLOWED_ORIGINS:
         "ALLOWED_ORIGINS must contain explicit origins when credentials are enabled."
     )
 
-if IS_PRODUCTION and not ALLOWED_ORIGINS:
-    raise RuntimeError("Set ALLOWED_ORIGINS to the deployed frontend origin(s) in production.")
-
 if IS_PRODUCTION and not ALLOWED_HOSTS:
     raise RuntimeError("Set ALLOWED_HOSTS to the deployed API host(s) in production.")
 
-MAX_REQUEST_BYTES = int(os.getenv("PRIVY_MAX_REQUEST_BYTES", str(50 * 1024 * 1024)))
+MAX_REQUEST_BYTES = int(os.getenv("PRIVY_MAX_REQUEST_BYTES", str(30 * 1024 * 1024)))
 ENABLE_API_DOCS = os.getenv(
     "PRIVY_ENABLE_API_DOCS",
     "false" if IS_PRODUCTION else "true",
@@ -226,3 +227,9 @@ app.include_router(upload.router)
 app.include_router(messages.router)
 app.include_router(admin.router)
 app.include_router(auth.router)
+
+# In Cloud Run, serve the Vite build from the same origin as the API. Local
+# development keeps using the Vite dev server and its /api proxy.
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend_dist"
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
